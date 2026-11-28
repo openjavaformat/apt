@@ -26,9 +26,9 @@ The repository is signed by a key of its own, not by the release key. Its finger
 
 ## How it keeps up
 
-[Publish](.github/workflows/publish.yml) runs once an hour. When the newest release is not the version that the
-repository serves, it downloads the release's two Linux binaries, checks them against its
-`checksums_sha256.txt`, builds the packages and the signed indexes with
-[build-repository.sh](.github/build-repository.sh), installs from the result on every system above, on amd64 and
-arm64, and deploys it to GitHub Pages. The packages go up as a Pages artifact, so no binary lands in Git history.
+The packages are files of the GitHub release: the release workflow of open-java-format builds them from the Linux
+binaries and tests them. [Publish](.github/workflows/publish.yml) runs once an hour. When the newest release is not
+the version that the repository serves, it downloads the release's two packages, checks them against its
+`checksums_sha256.txt`, writes and signs the indexes with [build-repository.sh](.github/build-repository.sh),
+installs from the result on every system above, on amd64 and arm64, and deploys it to GitHub Pages. The packages go up as a Pages artifact, so no binary lands in Git history.
 A push to main and a pull request do the same, except that a pull request deploys nothing.

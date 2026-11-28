@@ -2,20 +2,15 @@
 # Usage: .github/build-repository.sh <version> <release-dir> <site-dir>
 #
 # Builds the apt repository for one open-java-format release into <site-dir>, which must not exist yet.
-# <release-dir> holds the release's open-java-format-linux-glibc_x86-64, open-java-format-linux-glibc_aarch64
-# and checksums_sha256.txt; a binary that does not match its checksum fails the script.
+# <release-dir> holds the release's open-java-format_<version>_amd64.deb, open-java-format_<version>_arm64.deb
+# and checksums_sha256.txt; a package that does not match its checksum fails the script. The release workflow of
+# openjavaformat/open-java-format builds and tests the packages; here they are only checked and indexed.
 #
-# Each binary becomes a .deb that installs /usr/bin/open-java-format. Its libc6 dependency is the newest
-# GLIBC_ symbol version that the binary asks for, read off the binary itself, so a build on a newer image
-# cannot slip past older systems: apt refuses the package there instead of installing a binary that does not
-# start. The indexes are written by apt-ftparchive, and Release is signed, as InRelease and Release.gpg, with
-# the only secret key in the gpg keyring, whose public key is published as key.asc.
+# The indexes are written by apt-ftparchive, and Release is signed, as InRelease and Release.gpg, with the only
+# secret key in the gpg keyring, whose public key is published as key.asc.
 #
-# SOURCE_DATE_EPOCH, when set, is the modification time of every file in the packages, which makes them the
-# same bytes on every run.
-#
-# Needs dpkg-deb, apt-ftparchive, readelf, gpg and sha256sum: GitHub's Ubuntu runners lack only apt-ftparchive,
-# which is in apt-utils.
+# Needs dpkg-deb, apt-ftparchive, gpg and sha256sum: GitHub's Ubuntu runners lack only apt-ftparchive, which is
+# in apt-utils.
 set -euo pipefail
 
 if [ $# -ne 3 ]; then
@@ -47,48 +42,20 @@ key=$(awk -F: '$1 == "fpr" { print $10; exit }' <<< "$secret_keys")
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
-mkdir -p "$site/pool/main/o/open-java-format"
-epoch=${SOURCE_DATE_EPOCH:-$(date +%s)}
-
+pool=$site/pool/main/o/open-java-format
+mkdir -p "$pool"
 for arch in amd64 arm64; do
-  case $arch in
-    amd64) binary=open-java-format-linux-glibc_x86-64 ;;
-    arm64) binary=open-java-format-linux-glibc_aarch64 ;;
-  esac
-
-  (cd "$release" && grep -E "^[0-9a-f]{64}[ *]+$binary\$" checksums_sha256.txt | sha256sum --check --strict -)
-
-  glibc=$(readelf --version-info --wide "$release/$binary" | grep -o 'GLIBC_[0-9][0-9.]*' | sed 's/^GLIBC_//' \
-    | sort -uV | tail -n 1)
-  if [ -z "$glibc" ]; then
-    echo "$binary asks for no GLIBC_ symbol version: not a glibc binary?" >&2
-    exit 1
-  fi
-
-  root=$work/$arch
-  install -D --mode 0755 "$release/$binary" "$root/usr/bin/open-java-format"
-  install -D --mode 0644 "$here/debian/copyright" "$root/usr/share/doc/open-java-format/copyright"
-  mkdir -p "$root/DEBIAN"
-  cat > "$root/DEBIAN/control" <<CONTROL
-Package: open-java-format
-Version: $version
-Architecture: $arch
-Maintainer: Alexey Abashev <alexey@openjavaformat.dev>
-Installed-Size: $(du -sk --apparent-size "$root/usr" | cut -f 1)
-Depends: libc6 (>= $glibc), zlib1g
-Section: devel
-Priority: optional
-Homepage: https://openjavaformat.dev
-Description: modern, lambda-friendly, 120-character Java formatter
- open-java-format reformats Java source files to one consistent style. This
- package is its native command-line binary, which needs no JDK.
-CONTROL
-  find "$root" -exec touch --no-dereference --date "@$epoch" {} +
-
-  deb=$site/pool/main/o/open-java-format/open-java-format_${version}_$arch.deb
-  # xz, which every dpkg reads; dpkg-deb's default, zstd, needs dpkg 1.21.18 or later.
-  SOURCE_DATE_EPOCH=$epoch dpkg-deb --root-owner-group -Zxz --build "$root" "$deb"
-  dpkg-deb --info "$deb" control
+  deb=open-java-format_${version}_$arch.deb
+  (cd "$release" && grep -E "^[0-9a-f]{64}[ *]+$deb\$" checksums_sha256.txt | sha256sum --check --strict -)
+  # The package must be what its name says.
+  for field in Package:open-java-format Version:"$version" Architecture:"$arch"; do
+    actual=$(dpkg-deb --field "$release/$deb" "${field%%:*}")
+    if [ "$actual" != "${field#*:}" ]; then
+      echo "$deb has ${field%%:*} $actual, not ${field#*:}" >&2
+      exit 1
+    fi
+  done
+  cp "$release/$deb" "$pool/$deb"
 done
 
 dists=$site/dists/stable
