@@ -1,0 +1,183 @@
+name: Publish
+
+# Builds the apt repository for the newest release of openjavaformat/open-java-format, installs from it on
+# every supported system, and deploys it to GitHub Pages, at https://apt.openjavaformat.dev. The packages
+# go up as a Pages artifact only, so no binary lands in Git history.
+#
+# Once an hour it compares the version that the live repository serves with the newest release, and does
+# the rest only when they differ: that is how a release reaches `apt upgrade`. A push to main rebuilds and
+# redeploys the newest release, and a pull request builds and tests without deploying, signed by a
+# throwaway key. Run by hand, it can publish a given release, an older one too.
+#
+# Needs one repository secret, APT_SIGNING_KEY: the ASCII-armored secret key that signs the repository,
+# without a passphrase. Its public half is key.asc on the site.
+
+on:
+  schedule:
+    - cron: '37 * * * *' # not on the hour, when GitHub's schedule queue is longest
+  push:
+    branches:
+      - main
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: The release to publish; the newest one when empty
+        type: string
+        default: ''
+
+permissions: {}
+
+# Two deploys at once could finish in the wrong order; a pull request only waits for its own runs.
+concurrency:
+  group: ${{ github.event_name == 'pull_request' && format('publish-{0}', github.ref) || 'publish' }}
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash -euo pipefail {0}
+
+jobs:
+  version:
+    name: Choose the release
+    runs-on: ubuntu-latest
+    permissions:
+      pages: read # the site's address
+    outputs:
+      version: ${{ steps.choose.outputs.version }}
+    steps:
+      - name: Choose the release
+        id: choose
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          REQUESTED: ${{ inputs.version }}
+        run: |
+          if [ -n "${REQUESTED:-}" ]; then
+            version=$REQUESTED
+          else
+            # The highest version, not the release published last: a fix for an older line can come out
+            # after a newer line started.
+            version=$(gh release list --repo openjavaformat/open-java-format --exclude-drafts --exclude-pre-releases \
+              --limit 100 --json tagName --jq '.[].tagName' | sort -V | tail -n 1)
+          fi
+          if [ "$EVENT" = schedule ]; then
+            site=$(gh api "repos/$GITHUB_REPOSITORY/pages" --jq .html_url)
+            served=$(curl -fsSL "${site%/}/dists/stable/main/binary-amd64/Packages" | sed -n 's/^Version: //p' || true)
+            if [ "$served" = "$version" ]; then
+              echo "The repository serves $served, the newest release."
+              exit 0
+            fi
+            echo "The repository serves ${served:-nothing}; the newest release is $version."
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+  build:
+    name: Build ${{ needs.version.outputs.version }}
+    needs: version
+    if: needs.version.outputs.version != ''
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Download the Linux binaries
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          gh release download "$VERSION" --repo openjavaformat/open-java-format --dir "$RUNNER_TEMP/release" \
+            --pattern checksums_sha256.txt \
+            --pattern open-java-format-linux-glibc_x86-64 \
+            --pattern open-java-format-linux-glibc_aarch64
+          # The release's publication time, as the time of every file in the packages, makes a rebuild of the
+          # same release the same bytes.
+          date -d "$(gh release view "$VERSION" --repo openjavaformat/open-java-format --json publishedAt \
+            --jq .publishedAt)" +SOURCE_DATE_EPOCH=%s >> "$GITHUB_ENV"
+
+      - name: Import the signing key
+        env:
+          APT_SIGNING_KEY: ${{ secrets.APT_SIGNING_KEY }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          if [ "$EVENT" = pull_request ]; then
+            gpg --batch --passphrase '' --quick-gen-key 'Throwaway key of a pull request' rsa3072 sign never
+          elif [ -z "$APT_SIGNING_KEY" ]; then
+            echo 'The APT_SIGNING_KEY secret is not set' >&2
+            exit 1
+          else
+            gpg --batch --import <<< "$APT_SIGNING_KEY"
+          fi
+
+      - name: Build the repository
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: .github/build-repository.sh "$VERSION" "$RUNNER_TEMP/release" "$RUNNER_TEMP/site"
+
+      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+        with:
+          path: ${{ runner.temp }}/site
+          retention-days: 7
+
+  test:
+    name: Install on ${{ matrix.image }} (${{ matrix.runner }})
+    needs: [version, build]
+    strategy:
+      fail-fast: false
+      matrix:
+        runner:
+          - ubuntu-latest # amd64
+          - ubuntu-24.04-arm # arm64
+        # Every release that is still supported and has glibc 2.34 or later.
+        image:
+          - ubuntu:22.04
+          - ubuntu:24.04
+          - ubuntu:26.04
+          - debian:12
+          - debian:13
+    runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: github-pages
+          path: ${{ runner.temp }}
+
+      - name: Serve the repository
+        run: |
+          mkdir "$RUNNER_TEMP/site"
+          tar --extract --file "$RUNNER_TEMP/artifact.tar" --directory "$RUNNER_TEMP/site"
+          docker network create apt
+          docker run --detach --name repository --network apt --volume "$RUNNER_TEMP/site:/usr/share/nginx/html:ro" \
+            nginx:stable-alpine
+
+      - name: Install and run
+        env:
+          IMAGE: ${{ matrix.image }}
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          docker run --rm --network apt --volume "$PWD/.github:/scripts:ro" "$IMAGE" \
+            sh /scripts/test-install.sh http://repository "$VERSION"
+
+  deploy:
+    name: Deploy ${{ needs.version.outputs.version }}
+    needs: [version, test]
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write # deploy the artifact
+      id-token: write # which deploy-pages proves its origin with
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
+        id: deploy

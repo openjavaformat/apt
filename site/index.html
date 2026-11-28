@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>open-java-format apt repository</title>
+<style>
+  :root { color-scheme: light dark; --fg: #1f2328; --bg: #ffffff; --code: #f3f4f6; --link: #0b62d6; }
+  @media (prefers-color-scheme: dark) { :root { --fg: #e6e8eb; --bg: #15171a; --code: #23262b; --link: #6aa8ff; } }
+  body { margin: 0 auto; max-width: 46rem; padding: 2rem 1rem; font: 16px/1.55 system-ui, sans-serif;
+         color: var(--fg); background: var(--bg); }
+  pre { background: var(--code); padding: 1rem; border-radius: 6px; overflow-x: auto; font-size: 14px; }
+  a { color: var(--link); }
+</style>
+</head>
+<body>
+<h1>open-java-format apt repository</h1>
+<p>The native binary of the latest <a href="https://openjavaformat.dev">open-java-format</a> release, packaged for
+Ubuntu and Debian on amd64 and arm64. It needs glibc 2.34 or later: Ubuntu 22.04 or Debian 12 and newer.</p>
+<pre><code>sudo install -d -m 0755 /etc/apt/keyrings
+curl -fsSL https://apt.openjavaformat.dev/key.asc | sudo tee /etc/apt/keyrings/open-java-format.asc > /dev/null
+echo "deb [signed-by=/etc/apt/keyrings/open-java-format.asc] https://apt.openjavaformat.dev stable main" \
+  | sudo tee /etc/apt/sources.list.d/open-java-format.list
+sudo apt update
+sudo apt install open-java-format</code></pre>
+<p>From then on, <code>sudo apt upgrade</code> brings each new release. The repository carries the latest version
+only; older ones are on the <a href="https://github.com/openjavaformat/open-java-format/releases">release page</a>.
+How it is built: <a href="https://github.com/openjavaformat/apt">openjavaformat/apt</a>.</p>
+</body>
+</html>
