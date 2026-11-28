@@ -112,6 +112,11 @@ jobs:
             gpg --batch --import <<< "$APT_SIGNING_KEY"
           fi
 
+      - name: Install apt-ftparchive
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -qq --no-install-recommends apt-utils
+
       - name: Build the repository
         env:
           VERSION: ${{ needs.version.outputs.version }}

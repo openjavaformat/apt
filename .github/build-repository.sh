@@ -14,8 +14,8 @@
 # SOURCE_DATE_EPOCH, when set, is the modification time of every file in the packages, which makes them the
 # same bytes on every run.
 #
-# Needs dpkg-deb, apt-ftparchive (apt-utils), readelf (binutils), gpg and sha256sum: all on GitHub's Ubuntu
-# runners.
+# Needs dpkg-deb, apt-ftparchive, readelf, gpg and sha256sum: GitHub's Ubuntu runners lack only apt-ftparchive,
+# which is in apt-utils.
 set -euo pipefail
 
 if [ $# -ne 3 ]; then
