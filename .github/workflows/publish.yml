@@ -1,13 +1,15 @@
 name: Publish
 
 # Builds the apt repository for the newest release of openjavaformat/open-java-format, installs from it on
-# every supported system, and deploys it to GitHub Pages, at https://apt.openjavaformat.dev. The packages
-# go up as a Pages artifact only, so no binary lands in Git history.
+# every supported system, and deploys it to GitHub Pages, at https://apt.openjavaformat.dev. The .deb
+# packages are the release's own, which its release workflow built and signed: here they are checked
+# against the release's checksums and indexed. They go up as a Pages artifact only, so no binary lands in
+# Git history.
 #
-# Once an hour it compares the version that the live repository serves with the newest release, and does
-# the rest only when they differ: that is how a release reaches `apt upgrade`. A push to main rebuilds and
-# redeploys the newest release, and a pull request builds and tests without deploying, signed by a
-# throwaway key. Run by hand, it can publish a given release, an older one too.
+# Once an hour it compares the version that the live repository serves with the newest release that has
+# packages, and does the rest only when they differ: that is how a release reaches `apt upgrade`. A push to
+# main rebuilds and redeploys that release, and a pull request builds and tests without deploying, signed by
+# a throwaway key. Run by hand, it can publish a given release, an older one too.
 #
 # Needs one repository secret, APT_SIGNING_KEY: the ASCII-armored secret key that signs the repository,
 # without a passphrase. Its public half is key.asc on the site.
@@ -53,13 +55,33 @@ jobs:
           EVENT: ${{ github.event_name }}
           REQUESTED: ${{ inputs.version }}
         run: |
+          has_packages() {
+            local assets
+            assets=$(gh release view "$1" --repo openjavaformat/open-java-format --json assets --jq '.assets[].name')
+            grep -qx "open-java-format_$1_amd64.deb" <<< "$assets" && grep -qx "open-java-format_$1_arm64.deb" <<< "$assets"
+          }
           if [ -n "${REQUESTED:-}" ]; then
             version=$REQUESTED
+            if ! has_packages "$version"; then
+              echo "Release $version has no .deb packages" >&2
+              exit 1
+            fi
           else
             # The highest version, not the release published last: a fix for an older line can come out
-            # after a newer line started.
-            version=$(gh release list --repo openjavaformat/open-java-format --exclude-drafts --exclude-pre-releases \
-              --limit 100 --json tagName --jq '.[].tagName' | sort -V | tail -n 1)
+            # after a newer line started. Releases up to 21.1.1 have no packages.
+            version=
+            for tag in $(gh release list --repo openjavaformat/open-java-format --exclude-drafts \
+              --exclude-pre-releases --limit 100 --json tagName --jq '.[].tagName' | sort -rV); do
+              if has_packages "$tag"; then
+                version=$tag
+                break
+              fi
+              echo "::notice::Release $tag has no .deb packages"
+            done
+            if [ -z "$version" ]; then
+              echo "No release has .deb packages yet."
+              exit 0
+            fi
           fi
           if [ "$EVENT" = schedule ]; then
             site=$(gh api "repos/$GITHUB_REPOSITORY/pages" --jq .html_url)
@@ -84,19 +106,15 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Download the Linux binaries
+      - name: Download the packages
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.version.outputs.version }}
         run: |
           gh release download "$VERSION" --repo openjavaformat/open-java-format --dir "$RUNNER_TEMP/release" \
             --pattern checksums_sha256.txt \
-            --pattern open-java-format-linux-glibc_x86-64 \
-            --pattern open-java-format-linux-glibc_aarch64
-          # The release's publication time, as the time of every file in the packages, makes a rebuild of the
-          # same release the same bytes.
-          date -d "$(gh release view "$VERSION" --repo openjavaformat/open-java-format --json publishedAt \
-            --jq .publishedAt)" +SOURCE_DATE_EPOCH=%s >> "$GITHUB_ENV"
+            --pattern "open-java-format_${VERSION}_amd64.deb" \
+            --pattern "open-java-format_${VERSION}_arm64.deb"
 
       - name: Import the signing key
         env:
