@@ -195,7 +195,7 @@ jobs:
   passed:
     name: build
     needs: [version, build, test]
-    if: ${{ !cancelled() && github.event_name == 'pull_request' }}
+    if: ${{ always() && github.event_name == 'pull_request' }} # skipped would count as passed
     runs-on: ubuntu-latest
     steps:
       - name: Check that every job passed
