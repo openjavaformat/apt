@@ -190,6 +190,19 @@ jobs:
           docker run --rm --network apt --volume "$PWD/.github:/scripts:ro" "$IMAGE" \
             sh /scripts/test-install.sh http://repository "$VERSION"
 
+  # The check build, which main's ruleset requires: every job above. Elsewhere they are skipped when there
+  # is no new release.
+  passed:
+    name: build
+    needs: [version, build, test]
+    if: ${{ always() && github.event_name == 'pull_request' }} # skipped would count as passed
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check that every job passed
+        env:
+          RESULTS: ${{ join(needs.*.result) }}
+        run: test "$RESULTS" = success,success,success
+
   deploy:
     name: Deploy ${{ needs.version.outputs.version }}
     needs: [version, test]
