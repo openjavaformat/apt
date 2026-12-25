@@ -32,3 +32,6 @@ the version that the repository serves, it downloads the release's two packages,
 `checksums_sha256.txt`, writes and signs the indexes with [build-repository.sh](.github/build-repository.sh),
 installs from the result on every system above, on amd64 and arm64, and deploys it to GitHub Pages. The packages go up as a Pages artifact, so no binary lands in Git history.
 A push to main and a pull request do the same, except that a pull request deploys nothing.
+
+A pull request is merged by itself once abashev has commented `approve` on it and `build` passes,
+[as in the docs repository](https://github.com/openjavaformat/docs#merging-pull-requests).
